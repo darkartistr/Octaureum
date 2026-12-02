@@ -1,0 +1,307 @@
+openapi: 3.1.0
+info:
+  title: RWA Coursework API
+  version: 1.1.0
+  description: >-
+    Wallet-free coursework API. User-facing purchases use the PostgreSQL sandbox cash
+    ledger. Kafka is backend-only; browser updates are streamed through authenticated SSE.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Auth
+  - name: Account
+  - name: Assets
+  - name: Market
+  - name: Operations
+paths:
+  /healthz:
+    get:
+      tags: [Operations]
+      responses:
+        '200': { description: Service process is alive }
+  /readyz:
+    get:
+      tags: [Operations]
+      responses:
+        '200': { description: PostgreSQL is reachable }
+        '503': { $ref: '#/components/responses/Error' }
+  /metrics:
+    get:
+      tags: [Operations]
+      responses:
+        '200': { description: Prometheus text exposition }
+  /v1/auth/register:
+    post:
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, maxLength: 320 }
+                password: { type: string, minLength: 10, maxLength: 128 }
+                display_name: { type: string, maxLength: 120 }
+      responses:
+        '201': { description: User created; HttpOnly session and CSRF cookies issued }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, maxLength: 128 }
+      responses:
+        '200': { description: Authenticated; HttpOnly session and CSRF cookies issued }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/CsrfToken' }]
+      responses:
+        '200': { description: Session revoked and cookies cleared }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/me:
+    get:
+      tags: [Account]
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: Account and latest KYC status
+          content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/me/profile:
+    get:
+      tags: [Account]
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: User profile and privacy settings } }
+    put:
+      tags: [Account]
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/CsrfToken' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object } } }
+      responses:
+        '200': { description: Updated profile }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/profiles:
+    get:
+      tags: [Account]
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Participant directory with private profile fields filtered by server preferences } }
+  /v1/me/portfolio:
+    get:
+      tags: [Account]
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Owned and reserved asset positions } }
+  /v1/me/cash:
+    get:
+      tags: [Account]
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Available internal USD ledger balance; indicates whether this is sandbox money } }
+  /v1/me/deposit:
+    post:
+      tags: [Account]
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [amount], properties: { amount: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,2})?$' } } } } }
+      responses:
+        '200': { description: Development-only sandbox credit }
+        '403': { $ref: '#/components/responses/Error' }
+  /v1/me/kyc:
+    post:
+      tags: [Account]
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_type, country_code]
+              properties:
+                account_type: { type: string, enum: [individual, entity] }
+                country_code: { type: string, minLength: 2, maxLength: 2 }
+      responses:
+        '202': { description: Simulated review in development; pending manual review elsewhere }
+  /v1/assets:
+    get:
+      tags: [Assets]
+      parameters:
+        - { name: category, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+      responses: { '200': { description: Published catalogue across seven normalized asset categories } }
+    post:
+      tags: [Assets]
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [category, title, ticker, category_details] } } }
+      responses:
+        '201': { description: Asset submitted; development mode publishes it immediately }
+        '403': { $ref: '#/components/responses/Error' }
+  /v1/assets/{id}:
+    get:
+      tags: [Assets]
+      parameters: [{ $ref: '#/components/parameters/UuidPath' }]
+      responses: { '200': { description: Published asset and category-specific details } }
+  /v1/purchases:
+    post:
+      tags: [Market]
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asset_id, quantity]
+              properties:
+                asset_id: { type: string, format: uuid }
+                quantity: { type: string, pattern: '^[1-9][0-9]*$' }
+      responses:
+        '201': { description: Primary purchase atomically settled in the coursework ledger }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/orders:
+    get:
+      tags: [Market]
+      responses: { '200': { description: Open secondary orders } }
+    post:
+      tags: [Market]
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asset_id, quantity, unit_price]
+              properties:
+                asset_id: { type: string, format: uuid }
+                quantity: { type: string, pattern: '^[1-9][0-9]*$' }
+                unit_price: { type: string }
+      responses:
+        '201': { description: Order created and seller inventory reserved in PostgreSQL }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/orders/{id}:
+    delete:
+      tags: [Market]
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/UuidPath' }
+        - { $ref: '#/components/parameters/CsrfToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '204': { description: Order cancelled and reserved inventory released }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/orders/{id}/buy:
+    post:
+      tags: [Market]
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/UuidPath' }
+        - { $ref: '#/components/parameters/CsrfToken' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [quantity], properties: { quantity: { type: string, pattern: '^[1-9][0-9]*$' } } } } }
+      responses:
+        '200': { description: Secondary trade atomically settled in the coursework ledger }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/me/orders:
+    get:
+      tags: [Market]
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Current user's orders, including filled and cancelled orders } }
+  /v1/me/history:
+    get:
+      tags: [Account]
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Recent trades for the current account } }
+  /v1/events:
+    get:
+      tags: [Operations]
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: Last-Event-ID, in: header, schema: { type: integer } }
+      responses:
+        '200': { description: Authenticated text/event-stream; supports Last-Event-ID replay }
+  /v1/admin/kyc/{id}/review:
+    post:
+      tags: [Operations]
+      security: [{ adminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/UuidPath' }]
+      responses: { '200': { description: Manual KYC decision recorded and published to the outbox } }
+components:
+  securitySchemes:
+    sessionCookie: { type: apiKey, in: cookie, name: rwa_session }
+    adminBearer: { type: http, scheme: bearer }
+  parameters:
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+    UuidPath:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Normalized API error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, message, request_id]
+            properties:
+              code: { type: string }
+              message: { type: string }
+              details: { type: [object, 'null'] }
+              request_id: { type: string }
+  schemas:
+    Me:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        account_id: { type: string }
+        account_status: { type: string }
+        kyc_status: { type: string }
+        account_type: { type: [string, 'null'] }

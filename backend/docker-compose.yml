@@ -1,0 +1,149 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: rwa
+      POSTGRES_PASSWORD: rwa
+      POSTGRES_DB: rwa
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rwa -d rwa"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - ./volumes/postgres:/var/lib/postgresql/data
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: "zookeeper:2181"
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+
+  kafka-topic-init:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      - kafka
+    entrypoint: ["/bin/sh", "-lc"]
+    command:
+      - >
+        for i in $$(seq 1 30); do
+          kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic rwa.token.events.v1 --partitions 3 --replication-factor 1 && exit 0;
+          sleep 2;
+        done;
+        exit 1
+
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./volumes/grafana:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+  liquibase:
+    image: liquibase/liquibase:4.29
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-lc"]
+    command:
+      - >
+        liquibase
+        --url=jdbc:postgresql://postgres:5432/rwa
+        --username=rwa
+        --password=rwa
+        --context-filter=${LIQUIBASE_CONTEXTS:-demo}
+        --searchPath=/liquibase/changelog
+        --changeLogFile=db.changelog.xml
+        update
+    volumes:
+      - ./crates/migrations/liquibase:/liquibase/changelog:ro
+
+  rwa-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      liquibase:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_started
+      kafka-topic-init:
+        condition: service_completed_successfully
+    environment:
+      HTTP_ADDR: 0.0.0.0:8080
+      GRPC_ADDR: 0.0.0.0:9090
+      SOLANA_RPC_URL: ${SOLANA_RPC_URL:-https://api.devnet.solana.com}
+      SOLANA_COMMITMENT: ${SOLANA_COMMITMENT:-confirmed}
+      SOLANA_CLUSTER: ${SOLANA_CLUSTER:-devnet}
+      SOLANA_KEYPAIR_PATH: /run/secrets/authority.json
+      DATABASE_URL: postgres://rwa:rwa@postgres:5432/rwa
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_TOPIC_TOKEN_EVENTS: rwa.token.events.v1
+      KAFKA_SECURITY_PROTOCOL: ${KAFKA_SECURITY_PROTOCOL:-plaintext}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+      APP_ENV: ${APP_ENV:-development}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:-localhost}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+      SERVICE_API_KEY: ${SERVICE_API_KEY:-}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    volumes:
+      - ./secrets/authority.json:/run/secrets/authority.json:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      rwa-service:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+
