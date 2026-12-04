@@ -177,4 +177,109 @@ mod tests {
         config.kafka_security_protocol = "ssl".into();
         assert!(config.validate().is_ok());
     }
+
+    #[test]
+    fn processed_commitment_is_supported() {
+        let mut config = development_config();
+        config.solana_commitment = "processed".into();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn finalized_commitment_is_supported() {
+        let mut config = development_config();
+        config.solana_commitment = "finalized".into();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn unsupported_commitment_is_rejected() {
+        let mut config = development_config();
+        config.solana_commitment = "recent".into();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn testnet_cluster_is_supported() {
+        let mut config = development_config();
+        config.solana_cluster = "testnet".into();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn mainnet_cluster_is_supported() {
+        let mut config = development_config();
+        config.solana_cluster = "mainnet-beta".into();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn unsupported_cluster_is_rejected() {
+        let mut config = development_config();
+        config.solana_cluster = "localnet".into();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn ssl_kafka_protocol_is_supported_outside_production() {
+        let mut config = development_config();
+        config.kafka_security_protocol = "ssl".into();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn unsupported_kafka_protocol_is_rejected() {
+        let mut config = development_config();
+        config.kafka_security_protocol = "sasl_ssl".into();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn origin_with_a_path_is_rejected() {
+        let mut config = development_config();
+        config.app_origin = "http://localhost/app".into();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn origin_with_a_query_is_rejected() {
+        let mut config = development_config();
+        config.app_origin = "http://localhost?mode=test".into();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn origin_with_a_fragment_is_rejected() {
+        let mut config = development_config();
+        config.app_origin = "http://localhost#section".into();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn production_configuration_accepts_secure_services() {
+        let mut config = development_config();
+        config.app_env = "production".into();
+        config.app_origin = "https://rwa.example.com".into();
+        config.auth_domain = "rwa.example.com".into();
+        config.session_cookie_secure = true;
+        config.service_api_key = "s".repeat(32);
+        config.admin_api_key = "a".repeat(32);
+        config.solana_rpc_url = "https://rpc.example.com".into();
+        config.kafka_security_protocol = "ssl".into();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn production_configuration_rejects_an_http_solana_rpc_url() {
+        let mut config = development_config();
+        config.app_env = "production".into();
+        config.app_origin = "https://rwa.example.com".into();
+        config.auth_domain = "rwa.example.com".into();
+        config.session_cookie_secure = true;
+        config.service_api_key = "s".repeat(32);
+        config.admin_api_key = "a".repeat(32);
+        config.kafka_security_protocol = "ssl".into();
+        config.solana_rpc_url = "http://rpc.example.com".into();
+        assert!(config.validate().is_err());
+    }
 }

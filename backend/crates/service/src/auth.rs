@@ -438,4 +438,89 @@ mod tests {
         assert_ne!(hashed, "session-secret");
         assert_eq!(hashed.len(), 64);
     }
+
+    #[test]
+    fn email_accepts_plus_addressing() {
+        assert_eq!(
+            normalize_email("a+tag@example.com").unwrap(),
+            "a+tag@example.com"
+        );
+    }
+
+    #[test]
+    fn email_accepts_the_maximum_supported_length() {
+        let email = format!("{}@example.com", "a".repeat(308));
+        assert_eq!(email.len(), 320);
+        assert!(normalize_email(&email).is_ok());
+    }
+
+    #[test]
+    fn email_rejects_values_longer_than_the_limit() {
+        let email = format!("{}@example.com", "a".repeat(309));
+        assert!(normalize_email(&email).is_err());
+    }
+
+    #[test]
+    fn email_rejects_an_empty_value() {
+        assert!(normalize_email("").is_err());
+    }
+
+    #[test]
+    fn email_rejects_an_empty_local_part() {
+        assert!(normalize_email("@example.com").is_err());
+    }
+
+    #[test]
+    fn email_rejects_a_domain_without_a_dot() {
+        assert!(normalize_email("alice@localhost").is_err());
+    }
+
+    #[test]
+    fn email_rejects_embedded_whitespace() {
+        assert!(normalize_email("alice @example.com").is_err());
+    }
+
+    #[test]
+    fn password_accepts_the_minimum_length() {
+        assert!(validate_password(&"x".repeat(10)).is_ok());
+    }
+
+    #[test]
+    fn password_accepts_the_maximum_length() {
+        assert!(validate_password(&"x".repeat(128)).is_ok());
+    }
+
+    #[test]
+    fn password_rejects_one_byte_below_minimum() {
+        assert!(validate_password(&"x".repeat(9)).is_err());
+    }
+
+    #[test]
+    fn password_rejects_one_byte_above_maximum() {
+        assert!(validate_password(&"x".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn service_key_rejects_a_wrong_value_of_equal_length() {
+        assert!(!valid_service_key(Some("abcd1234"), "wxyz5678"));
+    }
+
+    #[test]
+    fn account_id_has_a_stable_prefixed_uuid_format() {
+        let id = Uuid::parse_str("123e4567-e89b-12d3-a456-426614174000").unwrap();
+        assert_eq!(account_id(id), "acct_123e4567e89b12d3a456426614174000");
+    }
+
+    #[test]
+    fn handle_falls_back_when_sanitization_leaves_too_few_characters() {
+        let id = Uuid::parse_str("123e4567-e89b-12d3-a456-426614174000").unwrap();
+        assert_eq!(make_handle("A!B@example.com", id), "user_123e4567");
+    }
+
+    #[test]
+    fn cookie_parser_preserves_equals_inside_cookie_values() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, "rwa_session=part1=part2".parse().unwrap());
+        assert_eq!(cookie_value(&headers, SESSION_COOKIE), Some("part1=part2"));
+    }
 }

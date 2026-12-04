@@ -1460,4 +1460,82 @@ mod tests {
         assert!(validate_detail_text(" ", "field", 10).is_err());
         assert!(validate_detail_text("12345678901", "field", 10).is_err());
     }
+
+    #[test]
+    fn positive_integer_normalizes_leading_zeroes() {
+        assert_eq!(positive_integer("00042", "quantity").unwrap(), "42");
+    }
+
+    #[test]
+    fn positive_integer_accepts_the_u64_maximum() {
+        assert_eq!(
+            positive_integer(&u64::MAX.to_string(), "quantity").unwrap(),
+            u64::MAX.to_string()
+        );
+    }
+
+    #[test]
+    fn positive_integer_rejects_zero() {
+        assert!(positive_integer("0", "quantity").is_err());
+    }
+
+    #[test]
+    fn positive_integer_rejects_fractional_values() {
+        assert!(positive_integer("1.25", "quantity").is_err());
+    }
+
+    #[test]
+    fn positive_integer_rejects_overflow() {
+        assert!(positive_integer("18446744073709551616", "quantity").is_err());
+    }
+
+    #[test]
+    fn positive_decimal_preserves_the_original_precision() {
+        assert_eq!(positive_decimal("10.2500", "price").unwrap(), "10.2500");
+    }
+
+    #[test]
+    fn positive_decimal_accepts_exponent_notation() {
+        assert_eq!(positive_decimal("1e2", "price").unwrap(), "1e2");
+    }
+
+    #[test]
+    fn positive_decimal_rejects_non_finite_values() {
+        assert!(positive_decimal("-inf", "price").is_err());
+    }
+
+    #[test]
+    fn bounded_decimal_excludes_the_lower_bound() {
+        assert!(validate_bounded_decimal("0", "rate", 0.0, 100.0).is_err());
+    }
+
+    #[test]
+    fn bounded_decimal_includes_the_upper_bound() {
+        assert!(validate_bounded_decimal("100", "rate", 0.0, 100.0).is_ok());
+    }
+
+    #[test]
+    fn bounded_decimal_rejects_values_above_the_upper_bound() {
+        assert!(validate_bounded_decimal("100.01", "rate", 0.0, 100.0).is_err());
+    }
+
+    #[test]
+    fn date_validation_accepts_a_valid_leap_day() {
+        assert!(validate_date(Some("2024-02-29")).is_ok());
+    }
+
+    #[test]
+    fn date_validation_rejects_an_invalid_leap_day() {
+        assert!(validate_date(Some("2023-02-29")).is_err());
+    }
+
+    #[test]
+    fn date_validation_accepts_an_optional_missing_date() {
+        assert!(validate_date(None).is_ok());
+    }
+
+    #[test]
+    fn detail_text_rejects_whitespace_only_values() {
+        assert!(validate_detail_text(" \t ", "field", 20).is_err());
+    }
 }
